@@ -56,41 +56,107 @@ const unsigned char* Message::print() const {
 }
 
 crpt::Message::Message(const ::Message& message,const unsigned char* KEY) {
-    ctx=EVP_CIPHER_CTX_new();
-    if (EVP_EncryptInit_ex(ctx,EVP_aes_256_gcm(),nullptr,nullptr,nullptr)!=1) {
-        std::cerr<<"ERROR: AES initialization failed";
+    ctx = EVP_CIPHER_CTX_new();
+    // Inizializzazione
+    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(),
+                           nullptr, nullptr, nullptr) != 1) {
         return;
-    }
-    if (EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_IVLEN,12,nullptr)!=1) {
-        std::cerr<<"ERROR: IV lenght initialization failed";
+                           }
+    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN,
+                            12, nullptr) != 1) {
         return;
-    }
+                            }
     unsigned char IV[12];
-    if (RAND_bytes(IV,12)!=1) {
-        std::cerr<<"ERROR: IV generation failed";
+    if (RAND_bytes(IV, 12) != 1) {
         return;
     }
-    if (EVP_EncryptInit_ex(ctx,nullptr,nullptr,KEY,IV)!=1) {
-        std::cerr<<"ERROR: AES initialization failed";
+    if (EVP_EncryptInit_ex(ctx, nullptr, nullptr, KEY, IV) != 1) {
         return;
     }
+    // Preparazione buffer
+    int l = 0;
+    int finalLen = 0;
+
     unsigned char tag[16];
-    unsigned char ciphertxt[message.getLenght()+16];
-    int l=0;
-    for (int i=0;i<message.getLenght();i++) {
-        ciphertxt[i]=message.print()[i];
-    }
-    EVP_EncryptUpdate(ctx,ciphertxt,&l,message.print(),getLenght());
-    this->message=new unsigned char[l+28];
+    unsigned char ciphertxt[message.getLenght() + 16];
 
-    for (int i=0;i<l;i++) {
-        this->message[i+12]=ciphertxt[i];
+    // 1. Cifratura
+    if (EVP_EncryptUpdate(ctx, ciphertxt, &l,
+                          message.print(), message.getLenght()) != 1) {
+        return;
+                          }
+    // 2. Finalizzazione
+    if (EVP_EncryptFinal_ex(ctx, ciphertxt + l, &finalLen) != 1) {
+        return;
     }
-/////////////////
-///
-    for (int i=0;i<16;i++) {
-        this->message[i+12+l]=tag[i];
+    l += finalLen;
+    // 3. Recupero TAG
+    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG,16, tag) != 1) {
+        return;
+                            }
+    // 4. Creazione pacchetto
+    lenght = l + 28;
+    this->message = new unsigned char[lenght];
+    // IV
+    memcpy(this->message, IV, 12);
+    // Ciphertext
+    memcpy(this->message + 12, ciphertxt, l);
+    memcpy(this->message + 12 + l, tag, 16);
+}
+::Message crpt::Message::decrypt(const unsigned char* KEY) {
+    const ::Message ERROR((unsigned char*)"DECRYPTION ERROR");
+    unsigned char IV[12];
+    unsigned char tag[16];
+    int ciphertextLen = lenght - 28;
+    unsigned char* ciphertext = message + 12;
+    // Estrazione IV
+    memcpy(IV, message, 12);
+    // Estrazione TAG
+    memcpy(tag, message + 12 + ciphertextLen, 16);
+    ctx = EVP_CIPHER_CTX_new();
+    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(),
+                           nullptr, nullptr, nullptr) != 1) {
+        return ERROR;
+                           }
+    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN,
+                            12, nullptr) != 1) {
+        return ERROR;
+                            }
+    if (EVP_DecryptInit_ex(ctx, nullptr, nullptr, KEY, IV) != 1) {
+        return ERROR;
     }
-    lenght=message.getLenght()+28;
+    int l = 0;
+    int finalLen = 0;
 
+    unsigned char* plaintext= new unsigned char[ciphertextLen + 16];
+
+    if (EVP_DecryptUpdate(
+        ctx,
+        plaintext,
+        &l,
+        ciphertext,
+        ciphertextLen
+    ) != 1) {
+        return ERROR;
+    }
+    if (EVP_CIPHER_CTX_ctrl(
+        ctx,
+        EVP_CTRL_GCM_SET_TAG,
+        16,
+        tag
+    ) != 1) {
+            return ERROR;
+    }
+    if (EVP_DecryptFinal_ex(
+        ctx,
+        plaintext + l,
+        &finalLen
+        ) != 1) {
+        std::cerr << "ERROR: Authentication failed";
+        return ERROR;
+    }
+    l += finalLen;
+    ::Message ReturnValue(plaintext);
+    delete[] plaintext;
+    return ReturnValue;
 }

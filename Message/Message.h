@@ -30,7 +30,7 @@ namespace crpt {
 
         Message(const ::Message &message, const unsigned char* KEY);
 
-        ::Message decrypt(const char* KEY);
+        ::Message decrypt(const unsigned char *KEY);
         void AddLenghtIntestation();
     };
 }
